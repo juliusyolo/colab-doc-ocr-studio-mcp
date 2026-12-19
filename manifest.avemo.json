@@ -1,0 +1,371 @@
+{
+  "schemaVersion": "1",
+  "slug": "colab-doc-ocr-studio",
+  "version": "1.0.0",
+  "name": "Colab Doc & OCR Studio",
+  "summary": "Universal MCP service for open-source document parsing, OCR & JSON extraction on Google Colab GPUs: Docling, Marker v2, MinerU v4, PyMuPDF4LLM, Qwen2.5-VL 3B/7B, GOT-OCR 2.0, TrOCR & EasyOCR.",
+  "description": "Run mainstream open-source Document Parsing, Vision-Language / High-Precision OCR, and Structured JSON Extraction models on Google Colab GPUs from any environment (macOS, Linux, or Windows) with zero local cloning.\n\n### 3 Core Document & OCR Modalities in One Unified Service (All Built-in Presets Ungated!)\n- **Full Document Parsing (`doc_parse`)**: `docling` (IBM Docling v2 — PDF/DOCX/PPTX/HTML/images with layout, tables, formulas & code), `marker` (Marker v2 — SOTA PDF/LaTeX/multi-column/equation Markdown converter), `mineru` (MinerU v4 — SOTA ZH/EN academic papers, financial filings & complex tables), `pymupdf4llm` (blazing-fast digital PDF fallback) — exports Markdown, JSON, HTML, or TXT plus optional extracted figure images.\n- **Vision-Language & High-Precision OCR (`doc_ocr`)**: `qwen2.5-vl-3b`, `qwen2.5-vl-7b` (auto 4-bit on <=26 GB GPUs), `got-ocr-2.0` (`plain` or `formatted` Markdown/LaTeX), `trocr-large-printed`, `trocr-large-handwritten`, `easyocr` (80+ languages bounding boxes & confidences), `custom-vlm-ocr` — accepts images or PDFs (auto-rendered page-by-page at configurable DPI).\n- **Structured JSON Extraction (`doc_extract`)**: `qwen2.5-vl-3b`, `qwen2.5-vl-7b`, or `custom-vlm-ocr` — extract clean typed JSON from invoices, receipts, contracts, resumes, charts, or PDFs using a `schema` and/or `instruction`.\n\n### One-Time Prerequisites\n1. Install [uv](https://docs.astral.sh/uv/) (`uvx` in PATH). `google-colab-cli` is bundled automatically.\n2. Sign in to Google Colab once in a terminal: `uvx --from google-colab-cli colab --auth oauth2 sessions`.\n3. All built-in open-source document & OCR models are ungated and work without an `HF_TOKEN` (provide `hfToken` only if loading gated custom repos).",
+  "category": "automation",
+  "tags": [
+    "ocr",
+    "document-parsing",
+    "pdf",
+    "docling",
+    "marker",
+    "mineru",
+    "qwen2.5-vl",
+    "got-ocr",
+    "google-colab",
+    "mcp"
+  ],
+  "homepageUrl": "https://github.com/juliusyolo/colab-doc-ocr-studio-mcp",
+  "docsUrl": "https://github.com/juliusyolo/colab-doc-ocr-studio-mcp#readme",
+  "driver": {
+    "kind": "mcp",
+    "transport": "stdio",
+    "command": "uvx",
+    "timeoutMs": 120000,
+    "args": [
+      "--quiet",
+      "--from",
+      "git+https://github.com/juliusyolo/colab-doc-ocr-studio-mcp@v1.0.0",
+      "colab-doc-ocr-studio-mcp"
+    ],
+    "env": {
+      "COLAB_DOC_PARSE_MODEL": "{{config.defaultParseModel}}",
+      "COLAB_DOC_OCR_MODEL": "{{config.defaultOcrModel}}",
+      "COLAB_DOC_EXTRACT_MODEL": "{{config.defaultExtractModel}}",
+      "COLAB_DOC_SESSION": "{{config.sessionName}}",
+      "COLAB_GPU": "{{config.defaultGpu}}",
+      "COLAB_HIGH_MEM": "{{config.highMem}}",
+      "COLAB_GPU_FALLBACK_ORDER": "{{config.gpuFallbackOrder}}",
+      "COLAB_DOC_OUTPUT_DIR": "{{config.outputDir}}",
+      "COLAB_AUTH_MODE": "{{config.authMode}}",
+      "HF_TOKEN": "{{secret.hfToken}}"
+    }
+  },
+  "configSchema": {
+    "defaultParseModel": {
+      "label": "Default Parse Model",
+      "description": "Default full-document parser preset used when `model` is omitted in `doc_parse`.",
+      "type": "string",
+      "enum": [
+        "docling",
+        "marker",
+        "mineru",
+        "pymupdf4llm",
+        "demo"
+      ],
+      "required": false,
+      "defaultValue": "docling"
+    },
+    "defaultOcrModel": {
+      "label": "Default OCR Model",
+      "description": "Default OCR preset used when `model` is omitted in `doc_ocr`.",
+      "type": "string",
+      "enum": [
+        "qwen2.5-vl-3b",
+        "qwen2.5-vl-7b",
+        "got-ocr-2.0",
+        "trocr-large-printed",
+        "trocr-large-handwritten",
+        "easyocr",
+        "custom-vlm-ocr",
+        "demo"
+      ],
+      "required": false,
+      "defaultValue": "qwen2.5-vl-3b"
+    },
+    "defaultExtractModel": {
+      "label": "Default Extract Model",
+      "description": "Default Vision-Language model used when `model` is omitted in `doc_extract`.",
+      "type": "string",
+      "enum": [
+        "qwen2.5-vl-3b",
+        "qwen2.5-vl-7b",
+        "custom-vlm-ocr",
+        "demo"
+      ],
+      "required": false,
+      "defaultValue": "qwen2.5-vl-3b"
+    },
+    "defaultGpu": {
+      "label": "Default GPU",
+      "description": "Preferred Colab GPU: AUTO (smart capacity fallback L4 -> A100 -> T4), H100, A100, L4, G4, T4, or CPU.",
+      "type": "string",
+      "enum": ["AUTO", "H100", "A100", "L4", "G4", "T4", "CPU"],
+      "required": false,
+      "defaultValue": "AUTO"
+    },
+    "highMem": {
+      "label": "High-RAM Runtime",
+      "description": "Prefer High-RAM Colab runtime (recommended for Qwen2.5-VL 7B, Docling, Marker, and MinerU).",
+      "type": "boolean",
+      "required": false,
+      "defaultValue": true
+    },
+    "gpuFallbackOrder": {
+      "label": "AUTO GPU Fallback Order",
+      "description": "Comma-separated GPU:hm fallback list walked on Colab HTTP 503 capacity errors.",
+      "type": "string",
+      "required": false,
+      "defaultValue": "L4:hm,L4,A100:hm,T4:hm,T4"
+    },
+    "sessionName": {
+      "label": "Session Name",
+      "description": "Persistent Colab session name reused to keep downloaded document & OCR models warm.",
+      "type": "string",
+      "required": false,
+      "defaultValue": "colab-doc-ocr-studio"
+    },
+    "outputDir": {
+      "label": "Output Directory",
+      "description": "Local directory where parsed Markdown/JSON/HTML/TXT files and extracted JSON results are saved.",
+      "type": "string",
+      "required": false,
+      "defaultValue": "~/colab-doc-outputs"
+    },
+    "authMode": {
+      "label": "Colab Auth Mode",
+      "description": "Google Colab CLI auth mode: oauth2 (browser sign-in) or adc (gcloud ADC).",
+      "type": "string",
+      "enum": ["oauth2", "adc"],
+      "required": false,
+      "defaultValue": "oauth2"
+    }
+  },
+  "secretsSchema": {
+    "hfToken": {
+      "label": "Hugging Face Token (HF_TOKEN)",
+      "description": "Optional Read Token (only needed if loading gated custom Hugging Face repos; all built-in doc & OCR presets are ungated).",
+      "required": false
+    }
+  },
+  "actions": [
+    {
+      "name": "doc_list_models",
+      "description": "List built-in open-source document parsing, OCR, and structured JSON extraction models (optionally filtered by task).",
+      "risk": "read",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": { "type": "string", "enum": ["all", "parse", "ocr", "extract"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_doctor",
+      "description": "Check Colab CLI, OAuth/ADC login, Compute Units balance, HF_TOKEN, and setup steps.",
+      "risk": "read",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "doc_sessions",
+      "description": "List all active Google Colab sessions.",
+      "risk": "read",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "doc_status",
+      "description": "Check Colab session status, Compute Units balance, and optional remote GPU/model cache probe.",
+      "risk": "read",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_name": { "type": "string" },
+          "probe_remote": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_start_session",
+      "description": "Provision or reuse a persistent Colab GPU VM (AUTO capacity fallback) and optionally pre-install base dependencies.",
+      "risk": "write",
+      "timeoutMs": 300000,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_name": { "type": "string" },
+          "gpu": { "type": "string", "enum": ["AUTO", "H100", "A100", "L4", "G4", "T4", "CPU"] },
+          "high_mem": { "type": "boolean" },
+          "model": {
+            "type": "string",
+            "enum": [
+              "docling",
+              "marker",
+              "mineru",
+              "pymupdf4llm",
+              "qwen2.5-vl-3b",
+              "qwen2.5-vl-7b",
+              "got-ocr-2.0",
+              "trocr-large-printed",
+              "trocr-large-handwritten",
+              "easyocr",
+              "custom-vlm-ocr",
+              "demo"
+            ]
+          },
+          "warmup": { "type": "boolean" },
+          "force_recreate": { "type": "boolean" },
+          "wait_seconds": { "type": "number", "minimum": 0, "maximum": 540 }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_parse",
+      "description": "Full Document Parsing: convert PDF, DOCX, PPTX, HTML, or images to Markdown/JSON/HTML/TXT with layout, tables, and formulas using Docling v2, Marker v2, MinerU v4, or PyMuPDF4LLM.",
+      "risk": "write",
+      "timeoutMs": 600000,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": { "type": "string", "minLength": 1 },
+          "model": { "type": "string", "enum": ["docling", "marker", "mineru", "pymupdf4llm", "demo"] },
+          "pages": { "type": "string" },
+          "ocr_enabled": { "type": "boolean" },
+          "extract_tables": { "type": "boolean" },
+          "extract_images": { "type": "boolean" },
+          "languages": { "type": "array", "items": { "type": "string" } },
+          "output_format": { "type": "string", "enum": ["markdown", "json", "html", "txt"] },
+          "output_dir": { "type": "string" },
+          "output_name": { "type": "string" },
+          "session_name": { "type": "string" },
+          "gpu": { "type": "string", "enum": ["AUTO", "H100", "A100", "L4", "G4", "T4", "CPU"] },
+          "extra_params": { "type": "object" },
+          "reload_model": { "type": "boolean" },
+          "stop_after": { "type": "boolean" },
+          "wait_seconds": { "type": "number", "minimum": 0, "maximum": 540 }
+        },
+        "required": ["file_path"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_ocr",
+      "description": "Vision-Language & High-Precision OCR: transcribe text, tables, formulas, receipts, or handwriting from images or PDFs using Qwen2.5-VL 3B/7B, GOT-OCR-2.0, TrOCR, EasyOCR, or custom HF VLM.",
+      "risk": "write",
+      "timeoutMs": 600000,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": { "type": "string", "minLength": 1 },
+          "model": {
+            "type": "string",
+            "enum": [
+              "qwen2.5-vl-3b",
+              "qwen2.5-vl-7b",
+              "got-ocr-2.0",
+              "trocr-large-printed",
+              "trocr-large-handwritten",
+              "easyocr",
+              "custom-vlm-ocr",
+              "demo"
+            ]
+          },
+          "model_id": { "type": "string" },
+          "prompt": { "type": "string" },
+          "format_mode": { "type": "string", "enum": ["markdown", "plain", "latex", "json", "formatted"] },
+          "languages": { "type": "array", "items": { "type": "string" } },
+          "pages": { "type": "string" },
+          "dpi": { "type": "integer", "minimum": 100, "maximum": 350 },
+          "max_new_tokens": { "type": "integer", "minimum": 128, "maximum": 4096 },
+          "quantization": { "type": "string", "enum": ["auto", "none", "bnb-4bit", "bnb-8bit"] },
+          "dtype": { "type": "string", "enum": ["auto", "bfloat16", "float16", "float32"] },
+          "output_format": { "type": "string", "enum": ["markdown", "json", "txt"] },
+          "output_dir": { "type": "string" },
+          "output_name": { "type": "string" },
+          "session_name": { "type": "string" },
+          "gpu": { "type": "string", "enum": ["AUTO", "H100", "A100", "L4", "G4", "T4", "CPU"] },
+          "extra_params": { "type": "object" },
+          "reload_model": { "type": "boolean" },
+          "stop_after": { "type": "boolean" },
+          "wait_seconds": { "type": "number", "minimum": 0, "maximum": 540 }
+        },
+        "required": ["file_path"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_extract",
+      "description": "Structured JSON Extraction: extract typed JSON fields/tables from an invoice, receipt, contract, resume, chart, or PDF given a `schema` and/or `instruction` using Qwen2.5-VL 3B/7B or custom HF VLM.",
+      "risk": "write",
+      "timeoutMs": 600000,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": { "type": "string", "minLength": 1 },
+          "instruction": { "type": "string" },
+          "schema": { "type": "object" },
+          "model": { "type": "string", "enum": ["qwen2.5-vl-3b", "qwen2.5-vl-7b", "custom-vlm-ocr", "demo"] },
+          "model_id": { "type": "string" },
+          "pages": { "type": "string" },
+          "dpi": { "type": "integer", "minimum": 100, "maximum": 350 },
+          "max_new_tokens": { "type": "integer", "minimum": 128, "maximum": 4096 },
+          "quantization": { "type": "string", "enum": ["auto", "none", "bnb-4bit", "bnb-8bit"] },
+          "dtype": { "type": "string", "enum": ["auto", "bfloat16", "float16", "float32"] },
+          "output_dir": { "type": "string" },
+          "output_name": { "type": "string" },
+          "session_name": { "type": "string" },
+          "gpu": { "type": "string", "enum": ["AUTO", "H100", "A100", "L4", "G4", "T4", "CPU"] },
+          "extra_params": { "type": "object" },
+          "reload_model": { "type": "boolean" },
+          "stop_after": { "type": "boolean" },
+          "wait_seconds": { "type": "number", "minimum": 0, "maximum": 540 }
+        },
+        "required": ["file_path"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_job_status",
+      "description": "Poll a running background doc/OCR job (waiting up to wait_seconds) or list recent jobs if job_id is omitted.",
+      "risk": "read",
+      "timeoutMs": 120000,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": { "type": "string" },
+          "wait_seconds": { "type": "number", "minimum": 0, "maximum": 540 }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_job_cancel",
+      "description": "Cancel a running local background doc/OCR job process by job_id.",
+      "risk": "write",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "job_id": { "type": "string" } },
+        "required": ["job_id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_restart_kernel",
+      "description": "Restart the remote Colab kernel to clear VRAM and cached doc/OCR models without terminating the VM.",
+      "risk": "write",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "session_name": { "type": "string" } },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "doc_stop_session",
+      "description": "Terminate one or all active Colab GPU sessions immediately to stop Compute Units billing.",
+      "risk": "destructive",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_name": { "type": "string" },
+          "stop_all": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}

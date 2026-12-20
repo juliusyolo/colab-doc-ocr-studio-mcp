@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -12,10 +13,12 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
+import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 from .config import DocOcrStudioConfig, normalize_gpu, normalize_tpu
 from .models import DOC_MODELS, list_models_payload, normalize_doc_model
@@ -187,6 +190,95 @@ def _redact_args(args: List[str]) -> str:
 def _match_any(text: str, patterns: Tuple[str, ...]) -> bool:
     low = text.lower()
     return any(p in low for p in patterns)
+
+
+_DOC_EXTS = {".pdf", ".docx", ".pptx", ".xlsx", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".tiff", ".bmp", ".txt", ".md"}
+_CT_TO_EXT = {
+    "application/pdf": ".pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "text/html": ".html",
+    "text/plain": ".txt",
+    "text/markdown": ".md",
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/tiff": ".tiff",
+    "image/bmp": ".bmp",
+}
+
+
+def _is_remote_public_http_url(value: Optional[str]) -> bool:
+    if not value:
+        return False
+    raw = str(value).strip()
+    if not raw.lower().startswith(("http://", "https://")):
+        return False
+    host = (urllib.parse.urlparse(raw).hostname or "").lower()
+    if not host or host in {"localhost"} or host.endswith((".local", ".internal", ".localhost")):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        ):
+            return False
+    except ValueError:
+        pass
+    return True
+
+
+def _input_stem(src: Union[Path, str], default: str = "document") -> str:
+    if isinstance(src, str):
+        return Path(urllib.parse.urlparse(src).path).stem or default
+    return src.stem or default
+
+
+def _resolve_doc_input(value: str, label: str, tmpdir: Path, default_ext: str = ".pdf") -> Union[Path, str]:
+    if not value or not str(value).strip():
+        raise ValueError(f"`{label}` cannot be empty.")
+    raw = str(value).strip()
+    if _is_remote_public_http_url(raw):
+        return raw
+    if raw.lower().startswith(("http://", "https://")):
+        last_exc: Optional[Exception] = None
+        data = b""
+        ctype = ""
+        for attempt in range(4):
+            req = urllib.request.Request(raw, headers={"User-Agent": "colab-doc-ocr-studio/1.0.3"})
+            try:
+                with urllib.request.urlopen(req, timeout=180) as resp:
+                    data = resp.read()
+                    ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                if attempt < 3:
+                    time.sleep(1.5 * (attempt + 1))
+        if last_exc is not None:
+            raise ColabDocError(f"Failed to download {label} URL: {last_exc}") from last_exc
+        if not data:
+            raise ColabDocError(f"Downloaded {label} URL is empty.")
+        url_path = Path(urllib.parse.urlparse(raw).path)
+        ext = url_path.suffix.lower()
+        if ext not in _DOC_EXTS:
+            ext = _CT_TO_EXT.get(ctype, default_ext)
+        stem = _sanitize_slug(url_path.stem or "document", 20)
+        dest = tmpdir / f"{stem}{ext}"
+        dest.write_bytes(data)
+        return dest
+    p = Path(os.path.expanduser(raw)).resolve()
+    if not p.is_file():
+        raise FileNotFoundError(f"{label} not found: {p}")
+    return p
 
 
 def _normalize_doc_ext(output_format: Optional[str], *, allowed: Tuple[str, ...], default: str) -> Tuple[str, str]:
@@ -591,7 +683,7 @@ class ColabDocClient:
                 timeout=90,
             )
         if need_up:
-            self._run_colab(["upload", "-s", name, str(wp), f"{self.config.remote_root}/worker.py"], timeout=120)
+            self._run_colab(["upload", "-s", name, str(wp), f"{self.config.remote_root}/worker.py"], timeout=120, retry_transient=True)
             st["remote_root"] = self.config.remote_root
             st["worker_sha256"] = whash
             st["synced_at"] = time.time()
@@ -742,7 +834,7 @@ class ColabDocClient:
         model: str,
         merged: Dict[str, Any],
         allow_auto: bool,
-        local_uploads: List[Tuple[str, Path]],
+        local_uploads: List[Tuple[str, Union[Path, str]]],
         job_builder: Any,
     ) -> Tuple[Dict[str, Any], bool]:
         recreated = False
@@ -769,9 +861,12 @@ class ColabDocClient:
                     self._ensure_worker(name, force=False)
                 uploaded_map: Dict[str, str] = {}
                 for key, local_p in local_uploads:
-                    r_path = f"{self.config.remote_root}/inputs/{key}_{uuid.uuid4().hex[:8]}{local_p.suffix or '.bin'}"
-                    self._run_colab(["upload", "-s", name, str(local_p), r_path], timeout=180, retry_transient=True)
-                    uploaded_map[key] = r_path
+                    if isinstance(local_p, str):
+                        uploaded_map[key] = local_p
+                    else:
+                        r_path = f"{self.config.remote_root}/inputs/{key}_{uuid.uuid4().hex[:8]}{local_p.suffix or '.bin'}"
+                        self._run_colab(["upload", "-s", name, str(local_p), r_path], timeout=180, retry_transient=True)
+                        uploaded_map[key] = r_path
                 job_payload = job_builder(uploaded_map)
                 remote_res = self._execute_worker(name, job_payload, wall_timeout=self.config.job_wall_timeout)
                 break
@@ -818,10 +913,6 @@ class ColabDocClient:
         auto_start: Optional[bool] = None,
         stop_after: bool = False,
     ) -> Dict[str, Any]:
-        src = Path(os.path.expanduser(file_path)).resolve()
-        if not src.is_file():
-            raise FileNotFoundError(f"Input document file not found: {src}")
-
         cmodel = normalize_doc_model(model, expected_task="parse") if model is not None else self.config.default_parse_model
         name = session_name or self.config.session_name
         cgpu = normalize_gpu(gpu) if gpu is not None else self.config.gpu
@@ -842,57 +933,59 @@ class ColabDocClient:
 
         jid = uuid.uuid4().hex[:10]
         ts = time.strftime("%Y%m%d_%H%M%S")
-        if output_name:
-            safe_name = os.path.basename(output_name.strip())
-            if safe_name in {"", ".", ".."}:
-                raise ValueError(f"Invalid output_name: '{output_name}'")
-            if not os.path.splitext(safe_name)[1]:
-                safe_name += ext
-        else:
-            safe_name = f"parse_{_sanitize_slug(cmodel, 16)}_{ts}_{_sanitize_slug(src.stem, 18)}_{jid}{ext}"
-
-        # Stage with .raw extension on Colab so Jupyter's Jupytext ContentsManager
-        # never intercepts .md files during `colab download`.
-        remote_out = f"{self.config.remote_root}/outputs/{jid}_{safe_name}.raw"
         t0 = time.time()
-        with self._session_lock(name):
-            remote_res, recreated = self._run_remote_with_heal(
-                name=name,
-                gpu=cgpu,
-                model=cmodel,
-                merged=merged,
-                allow_auto=allow_auto,
-                local_uploads=[("file", src)],
-                job_builder=lambda up: {
-                    "action": "parse",
-                    "job_id": jid,
-                    "model": cmodel,
-                    "file_path": up["file"],
-                    "output_path": remote_out,
-                    "params": merged,
-                    "reload_model": reload_model,
-                },
-            )
-            local_out: Optional[Path] = None
-            if remote_res.get("output_path"):
-                local_out = out_dir / safe_name
-                self._run_colab(
-                    ["download", "-s", name, str(remote_res["output_path"]), str(local_out)],
-                    timeout=180,
-                    retry_transient=True,
+        with tempfile.TemporaryDirectory(prefix="colab_doc_in_") as in_tmp:
+            src = _resolve_doc_input(file_path, "Input document file", Path(in_tmp), default_ext=".pdf")
+            if output_name:
+                safe_name = os.path.basename(output_name.strip())
+                if safe_name in {"", ".", ".."}:
+                    raise ValueError(f"Invalid output_name: '{output_name}'")
+                if not os.path.splitext(safe_name)[1]:
+                    safe_name += ext
+            else:
+                safe_name = f"parse_{_sanitize_slug(cmodel, 16)}_{ts}_{_sanitize_slug(_input_stem(src), 18)}_{jid}{ext}"
+
+            # Stage with .raw extension on Colab so Jupyter's Jupytext ContentsManager
+            # never intercepts .md files during `colab download`.
+            remote_out = f"{self.config.remote_root}/outputs/{jid}_{safe_name}.raw"
+            with self._session_lock(name):
+                remote_res, recreated = self._run_remote_with_heal(
+                    name=name,
+                    gpu=cgpu,
+                    model=cmodel,
+                    merged=merged,
+                    allow_auto=allow_auto,
+                    local_uploads=[("file", src)],
+                    job_builder=lambda up: {
+                        "action": "parse",
+                        "job_id": jid,
+                        "model": cmodel,
+                        "file_path": up["file"],
+                        "output_path": remote_out,
+                        "params": merged,
+                        "reload_model": reload_model,
+                    },
                 )
-                _maybe_unwrap_jupytext(local_out)
-            local_images_zip: Optional[Path] = None
-            if remote_res.get("extracted_images_archive"):
-                local_images_zip = out_dir / f"{Path(safe_name).stem}_images.zip"
-                self._run_colab(
-                    ["download", "-s", name, str(remote_res["extracted_images_archive"]), str(local_images_zip)],
-                    timeout=180,
-                    retry_transient=True,
-                )
-            if stop_after:
-                self._run_colab(["stop", "-s", name], check=False, timeout=60)
-                self._clear_sync(name)
+                local_out: Optional[Path] = None
+                if remote_res.get("output_path"):
+                    local_out = out_dir / safe_name
+                    self._run_colab(
+                        ["download", "-s", name, str(remote_res["output_path"]), str(local_out)],
+                        timeout=180,
+                        retry_transient=True,
+                    )
+                    _maybe_unwrap_jupytext(local_out)
+                local_images_zip: Optional[Path] = None
+                if remote_res.get("extracted_images_archive"):
+                    local_images_zip = out_dir / f"{Path(safe_name).stem}_images.zip"
+                    self._run_colab(
+                        ["download", "-s", name, str(remote_res["extracted_images_archive"]), str(local_images_zip)],
+                        timeout=180,
+                        retry_transient=True,
+                    )
+                if stop_after:
+                    self._run_colab(["stop", "-s", name], check=False, timeout=60)
+                    self._clear_sync(name)
 
         return {
             "ok": True,
@@ -941,10 +1034,6 @@ class ColabDocClient:
         auto_start: Optional[bool] = None,
         stop_after: bool = False,
     ) -> Dict[str, Any]:
-        src = Path(os.path.expanduser(file_path)).resolve()
-        if not src.is_file():
-            raise FileNotFoundError(f"Input image/PDF file not found: {src}")
-
         cmodel = normalize_doc_model(model, expected_task="ocr") if model is not None else self.config.default_ocr_model
         name = session_name or self.config.session_name
         cgpu = normalize_gpu(gpu) if gpu is not None else self.config.gpu
@@ -965,47 +1054,49 @@ class ColabDocClient:
 
         jid = uuid.uuid4().hex[:10]
         ts = time.strftime("%Y%m%d_%H%M%S")
-        if output_name:
-            safe_name = os.path.basename(output_name.strip())
-            if safe_name in {"", ".", ".."}:
-                raise ValueError(f"Invalid output_name: '{output_name}'")
-            if not os.path.splitext(safe_name)[1]:
-                safe_name += ext
-        else:
-            safe_name = f"ocr_{_sanitize_slug(cmodel, 16)}_{ts}_{_sanitize_slug(src.stem, 18)}_{jid}{ext}"
-
-        remote_out = f"{self.config.remote_root}/outputs/{jid}_{safe_name}.raw"
         t0 = time.time()
-        with self._session_lock(name):
-            remote_res, recreated = self._run_remote_with_heal(
-                name=name,
-                gpu=cgpu,
-                model=cmodel,
-                merged=merged,
-                allow_auto=allow_auto,
-                local_uploads=[("file", src)],
-                job_builder=lambda up: {
-                    "action": "ocr",
-                    "job_id": jid,
-                    "model": cmodel,
-                    "file_path": up["file"],
-                    "output_path": remote_out,
-                    "params": merged,
-                    "reload_model": reload_model,
-                },
-            )
-            local_out: Optional[Path] = None
-            if remote_res.get("output_path"):
-                local_out = out_dir / safe_name
-                self._run_colab(
-                    ["download", "-s", name, str(remote_res["output_path"]), str(local_out)],
-                    timeout=180,
-                    retry_transient=True,
+        with tempfile.TemporaryDirectory(prefix="colab_doc_in_") as in_tmp:
+            src = _resolve_doc_input(file_path, "Input image/PDF file", Path(in_tmp), default_ext=".png")
+            if output_name:
+                safe_name = os.path.basename(output_name.strip())
+                if safe_name in {"", ".", ".."}:
+                    raise ValueError(f"Invalid output_name: '{output_name}'")
+                if not os.path.splitext(safe_name)[1]:
+                    safe_name += ext
+            else:
+                safe_name = f"ocr_{_sanitize_slug(cmodel, 16)}_{ts}_{_sanitize_slug(_input_stem(src), 18)}_{jid}{ext}"
+
+            remote_out = f"{self.config.remote_root}/outputs/{jid}_{safe_name}.raw"
+            with self._session_lock(name):
+                remote_res, recreated = self._run_remote_with_heal(
+                    name=name,
+                    gpu=cgpu,
+                    model=cmodel,
+                    merged=merged,
+                    allow_auto=allow_auto,
+                    local_uploads=[("file", src)],
+                    job_builder=lambda up: {
+                        "action": "ocr",
+                        "job_id": jid,
+                        "model": cmodel,
+                        "file_path": up["file"],
+                        "output_path": remote_out,
+                        "params": merged,
+                        "reload_model": reload_model,
+                    },
                 )
-                _maybe_unwrap_jupytext(local_out)
-            if stop_after:
-                self._run_colab(["stop", "-s", name], check=False, timeout=60)
-                self._clear_sync(name)
+                local_out: Optional[Path] = None
+                if remote_res.get("output_path"):
+                    local_out = out_dir / safe_name
+                    self._run_colab(
+                        ["download", "-s", name, str(remote_res["output_path"]), str(local_out)],
+                        timeout=180,
+                        retry_transient=True,
+                    )
+                    _maybe_unwrap_jupytext(local_out)
+                if stop_after:
+                    self._run_colab(["stop", "-s", name], check=False, timeout=60)
+                    self._clear_sync(name)
 
         return {
             "ok": True,
@@ -1054,10 +1145,6 @@ class ColabDocClient:
         auto_start: Optional[bool] = None,
         stop_after: bool = False,
     ) -> Dict[str, Any]:
-        src = Path(os.path.expanduser(file_path)).resolve()
-        if not src.is_file():
-            raise FileNotFoundError(f"Input image/PDF file not found: {src}")
-
         cmodel = (
             normalize_doc_model(model, expected_task="extract")
             if model is not None
@@ -1075,48 +1162,50 @@ class ColabDocClient:
 
         jid = uuid.uuid4().hex[:10]
         ts = time.strftime("%Y%m%d_%H%M%S")
-        if output_name:
-            safe_name = os.path.basename(output_name.strip())
-            if safe_name in {"", ".", ".."}:
-                raise ValueError(f"Invalid output_name: '{output_name}'")
-            if not os.path.splitext(safe_name)[1]:
-                safe_name += ".json"
-        else:
-            safe_name = f"extract_{_sanitize_slug(cmodel, 16)}_{ts}_{_sanitize_slug(src.stem, 18)}_{jid}.json"
-
-        remote_out = f"{self.config.remote_root}/outputs/{jid}_{safe_name}.raw"
         t0 = time.time()
-        with self._session_lock(name):
-            remote_res, recreated = self._run_remote_with_heal(
-                name=name,
-                gpu=cgpu,
-                model=cmodel,
-                merged=merged,
-                allow_auto=allow_auto,
-                local_uploads=[("file", src)],
-                job_builder=lambda up: {
-                    "action": "extract",
-                    "job_id": jid,
-                    "model": cmodel,
-                    "file_path": up["file"],
-                    "instruction": instruction,
-                    "schema": schema,
-                    "output_path": remote_out,
-                    "params": merged,
-                    "reload_model": reload_model,
-                },
-            )
-            local_out: Optional[Path] = None
-            if remote_res.get("output_path"):
-                local_out = out_dir / safe_name
-                self._run_colab(
-                    ["download", "-s", name, str(remote_res["output_path"]), str(local_out)],
-                    timeout=180,
-                    retry_transient=True,
+        with tempfile.TemporaryDirectory(prefix="colab_doc_in_") as in_tmp:
+            src = _resolve_doc_input(file_path, "Input image/PDF file", Path(in_tmp), default_ext=".png")
+            if output_name:
+                safe_name = os.path.basename(output_name.strip())
+                if safe_name in {"", ".", ".."}:
+                    raise ValueError(f"Invalid output_name: '{output_name}'")
+                if not os.path.splitext(safe_name)[1]:
+                    safe_name += ".json"
+            else:
+                safe_name = f"extract_{_sanitize_slug(cmodel, 16)}_{ts}_{_sanitize_slug(_input_stem(src), 18)}_{jid}.json"
+
+            remote_out = f"{self.config.remote_root}/outputs/{jid}_{safe_name}.raw"
+            with self._session_lock(name):
+                remote_res, recreated = self._run_remote_with_heal(
+                    name=name,
+                    gpu=cgpu,
+                    model=cmodel,
+                    merged=merged,
+                    allow_auto=allow_auto,
+                    local_uploads=[("file", src)],
+                    job_builder=lambda up: {
+                        "action": "extract",
+                        "job_id": jid,
+                        "model": cmodel,
+                        "file_path": up["file"],
+                        "instruction": instruction,
+                        "schema": schema,
+                        "output_path": remote_out,
+                        "params": merged,
+                        "reload_model": reload_model,
+                    },
                 )
-            if stop_after:
-                self._run_colab(["stop", "-s", name], check=False, timeout=60)
-                self._clear_sync(name)
+                local_out: Optional[Path] = None
+                if remote_res.get("output_path"):
+                    local_out = out_dir / safe_name
+                    self._run_colab(
+                        ["download", "-s", name, str(remote_res["output_path"]), str(local_out)],
+                        timeout=180,
+                        retry_transient=True,
+                    )
+                if stop_after:
+                    self._run_colab(["stop", "-s", name], check=False, timeout=60)
+                    self._clear_sync(name)
 
         return {
             "ok": True,

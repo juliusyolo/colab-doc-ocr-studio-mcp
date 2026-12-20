@@ -29,6 +29,8 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
+import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -1679,6 +1681,67 @@ def _run_extract(job: Dict[str, Any], rt: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _materialize_remote_url(value: Optional[str], label: str, jid: str, default_ext: str = ".pdf") -> Optional[str]:
+    if not value or not str(value).strip():
+        return None
+    raw = str(value).strip()
+    if not raw.lower().startswith(("http://", "https://")):
+        return raw
+    root = os.environ.get("COLAB_DOC_REMOTE_ROOT") or "/content/colab_doc_ocr_studio_worker"
+    in_dir = Path(root) / "inputs"
+    in_dir.mkdir(parents=True, exist_ok=True)
+    ct_map = {
+        "application/pdf": ".pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+        "text/html": ".html",
+        "text/plain": ".txt",
+        "text/markdown": ".md",
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/webp": ".webp",
+        "image/tiff": ".tiff",
+        "image/bmp": ".bmp",
+    }
+    valid_exts = {".pdf", ".docx", ".pptx", ".xlsx", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".tiff", ".bmp", ".txt", ".md"}
+    last_exc: Optional[Exception] = None
+    data = b""
+    ctype = ""
+    for attempt in range(4):
+        req = urllib.request.Request(raw, headers={"User-Agent": "colab-doc-ocr-studio/1.0.3"})
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                data = resp.read()
+                ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            last_exc = None
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt < 3:
+                time.sleep(1.5 * (attempt + 1))
+    if last_exc is not None:
+        raise RuntimeError(f"Colab worker failed to download {label} URL: {last_exc}") from last_exc
+    if not data:
+        raise RuntimeError(f"Colab worker downloaded empty {label} URL.")
+    ext = Path(urllib.parse.urlparse(raw).path).suffix.lower()
+    if ext not in valid_exts:
+        ext = ct_map.get(ctype, default_ext)
+    dest = in_dir / f"{label}_{jid}{ext}"
+    dest.write_bytes(data)
+    print(f"[colab-doc-ocr-studio] Downloaded {label} directly on Colab ({len(data)} bytes) -> {dest}", flush=True)
+    return str(dest)
+
+
+def _materialize_job_urls(job: Dict[str, Any]) -> Dict[str, Any]:
+    jid = str(job.get("job_id") or "job")
+    out = dict(job)
+    if out.get("file_path"):
+        out["file_path"] = _materialize_remote_url(str(out["file_path"]), "file", jid, default_ext=".pdf")
+    return out
+
+
 def _run_job(job: Dict[str, Any]) -> Dict[str, Any]:
     action = str(job.get("action") or "probe").strip().lower()
     rt = probe_runtime()
@@ -1687,6 +1750,7 @@ def _run_job(job: Dict[str, Any]) -> Dict[str, Any]:
     if action == "warmup":
         _ensure_base_deps()
         return {"ok": True, "action": "warmup", "model": job.get("model"), "runtime": probe_runtime()}
+    job = _materialize_job_urls(job)
     if action == "parse":
         return _run_parse(job, rt)
     if action == "ocr":

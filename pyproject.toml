@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "colab-doc-ocr-studio-mcp"
-version = "1.0.2"
+version = "1.0.3"
 description = "Universal one-click MCP service to run mainstream open-source AI document parsing, OCR, and structured JSON extraction models on Google Colab GPUs (Parse: Docling, Marker v2, MinerU, PyMuPDF4LLM; OCR & Extract: Qwen2.5-VL 3B/7B, GOT-OCR-2.0, TrOCR Printed/Handwritten, EasyOCR, Custom HF VLM)."
 readme = "README.md"
 requires-python = ">=3.9"

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from colab_doc_ocr_studio.config import DocOcrStudioConfig, parse_gpu_ladder  # noqa: E402
 from colab_doc_ocr_studio.mcp_server import TOOL_DEFINITIONS, DocOcrMCPServer  # noqa: E402
 from colab_doc_ocr_studio.models import DOC_MODELS, list_models_payload, normalize_doc_model  # noqa: E402
-from colab_doc_ocr_studio import remote_worker  # noqa: E402
+from colab_doc_ocr_studio import __version__, remote_worker  # noqa: E402
 
 
 FAKE_COLAB_SCRIPT = r"""#!/usr/bin/env python3
@@ -197,7 +197,7 @@ class DocOcrStudioUnitTests(unittest.TestCase):
         manifest = json.loads((ROOT / "manifest.avemo.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["schemaVersion"], "1")
         self.assertEqual(manifest["slug"], "colab-doc-ocr-studio")
-        self.assertEqual(manifest["version"], "1.0.0")
+        self.assertEqual(manifest["version"], __version__)
         self.assertLessEqual(len(manifest["summary"]), 240)
         self.assertLessEqual(len(manifest["tags"]), 10)
         m_actions = manifest["actions"]

@@ -1021,7 +1021,7 @@ def _run_parse(job: Dict[str, Any], rt: Dict[str, Any]) -> Dict[str, Any]:
                 if not os.path.isfile(mineru_bin):
                     mineru_bin = None
 
-            tier = str(extra.get("tier") or ("standard" if ocr_enabled else "flash"))
+            tier = str(extra.get("tier") or "flash")
             tmp_mineru_dir = Path(tempfile.mkdtemp(prefix="mineru_out_"))
             try:
                 out_md_target = tmp_mineru_dir / "parsed.md"
@@ -1037,6 +1037,17 @@ def _run_parse(job: Dict[str, Any], rt: Dict[str, Any]) -> Dict[str, Any]:
 
                 with _Heartbeat(f"parsing document with MinerU ({tier})"):
                     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                if (
+                    proc.returncode != 0
+                    and mineru_kit_bin
+                    and tier != "flash"
+                    and "PPDocLayoutV2Config" in (proc.stderr or "") + (proc.stdout or "")
+                ):
+                    tier = "flash"
+                    meta["tier"] = "flash"
+                    cmd = [mineru_kit_bin, "parse", work_file, "-o", str(out_md_target), "--tier", "flash"]
+                    with _Heartbeat("retrying MinerU with flash tier"):
+                        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
                 if proc.returncode != 0:
                     raise RuntimeError(
                         f"MinerU CLI failed (exit {proc.returncode}): {(proc.stderr or proc.stdout)[-1500:]}"
@@ -1437,7 +1448,9 @@ def _run_ocr(job: Dict[str, Any], rt: Dict[str, Any]) -> Dict[str, Any]:
         import torch  # type: ignore
         from transformers import TrOCRProcessor, VisionEncoderDecoderModel  # type: ignore
 
-        torch_dtype, dtype_label = _resolve_dtype(str(params.get("dtype") or "auto"), rt)
+        # TrOCR positional embeddings cast hidden_states to float32, so avoid bf16 matmul mismatch
+        req_dtype = str(params.get("dtype") or "auto").strip().lower()
+        torch_dtype, dtype_label = _resolve_dtype("float32" if req_dtype == "auto" else req_dtype, rt)
         device = "cuda:0" if rt.get("cuda_available") else "cpu"
         cache = _get_cache()
         cache_key = f"ocr|trocr|{repo_id}|{dtype_label}"

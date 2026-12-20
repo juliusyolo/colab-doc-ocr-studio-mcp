@@ -141,6 +141,37 @@ def _extract_sentinel(stdout: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _maybe_unwrap_jupytext(path: Path) -> None:
+    """Unwrap Colab Jupyter Jupytext JSON envelope if Jupyter intercepted a .md/.py download."""
+    if not path.is_file() or path.suffix.lower() in {".ipynb", ".json", ".zip"}:
+        return
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except Exception:
+        return
+    stripped = raw.lstrip()
+    if not stripped.startswith("{") or '"jupytext"' not in stripped[:600]:
+        return
+    try:
+        nb = json.loads(stripped)
+        if not isinstance(nb, dict) or not isinstance(nb.get("cells"), list):
+            return
+        if not isinstance((nb.get("metadata") or {}).get("jupytext"), dict):
+            return
+        parts: List[str] = []
+        for cell in nb["cells"]:
+            if not isinstance(cell, dict):
+                continue
+            src = cell.get("source", "")
+            if isinstance(src, list):
+                parts.append("".join(str(x) for x in src))
+            elif isinstance(src, str):
+                parts.append(src)
+        path.write_text("\n\n".join(parts), encoding="utf-8")
+    except Exception:
+        return
+
+
 def _redact_args(args: List[str]) -> str:
     safe: List[str] = []
     for arg in args:
@@ -820,7 +851,9 @@ class ColabDocClient:
         else:
             safe_name = f"parse_{_sanitize_slug(cmodel, 16)}_{ts}_{_sanitize_slug(src.stem, 18)}_{jid}{ext}"
 
-        remote_out = f"{self.config.remote_root}/outputs/{safe_name}"
+        # Stage with .raw extension on Colab so Jupyter's Jupytext ContentsManager
+        # never intercepts .md files during `colab download`.
+        remote_out = f"{self.config.remote_root}/outputs/{jid}_{safe_name}.raw"
         t0 = time.time()
         with self._session_lock(name):
             remote_res, recreated = self._run_remote_with_heal(
@@ -848,6 +881,7 @@ class ColabDocClient:
                     timeout=180,
                     retry_transient=True,
                 )
+                _maybe_unwrap_jupytext(local_out)
             local_images_zip: Optional[Path] = None
             if remote_res.get("extracted_images_archive"):
                 local_images_zip = out_dir / f"{Path(safe_name).stem}_images.zip"
@@ -940,7 +974,7 @@ class ColabDocClient:
         else:
             safe_name = f"ocr_{_sanitize_slug(cmodel, 16)}_{ts}_{_sanitize_slug(src.stem, 18)}_{jid}{ext}"
 
-        remote_out = f"{self.config.remote_root}/outputs/{safe_name}"
+        remote_out = f"{self.config.remote_root}/outputs/{jid}_{safe_name}.raw"
         t0 = time.time()
         with self._session_lock(name):
             remote_res, recreated = self._run_remote_with_heal(
@@ -968,6 +1002,7 @@ class ColabDocClient:
                     timeout=180,
                     retry_transient=True,
                 )
+                _maybe_unwrap_jupytext(local_out)
             if stop_after:
                 self._run_colab(["stop", "-s", name], check=False, timeout=60)
                 self._clear_sync(name)
@@ -1049,7 +1084,7 @@ class ColabDocClient:
         else:
             safe_name = f"extract_{_sanitize_slug(cmodel, 16)}_{ts}_{_sanitize_slug(src.stem, 18)}_{jid}.json"
 
-        remote_out = f"{self.config.remote_root}/outputs/{safe_name}"
+        remote_out = f"{self.config.remote_root}/outputs/{jid}_{safe_name}.raw"
         t0 = time.time()
         with self._session_lock(name):
             remote_res, recreated = self._run_remote_with_heal(

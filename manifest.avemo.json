@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1",
   "slug": "colab-doc-ocr-studio",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "name": "Colab Doc & OCR Studio",
   "summary": "Universal MCP service for open-source document parsing, OCR & JSON extraction on Google Colab GPUs: Docling, Marker v2, MinerU v4, PyMuPDF4LLM, Qwen2.5-VL 3B/7B, GOT-OCR 2.0, TrOCR & EasyOCR.",
   "description": "Run mainstream open-source Document Parsing, Vision-Language / High-Precision OCR, and Structured JSON Extraction models on Google Colab GPUs from any environment (macOS, Linux, or Windows) with zero local cloning.\n\n### 3 Core Document & OCR Modalities in One Unified Service (All Built-in Presets Ungated!)\n- **Full Document Parsing (`doc_parse`)**: `docling` (IBM Docling v2 — PDF/DOCX/PPTX/HTML/images with layout, tables, formulas & code), `marker` (Marker v2 — SOTA PDF/LaTeX/multi-column/equation Markdown converter), `mineru` (MinerU v4 — SOTA ZH/EN academic papers, financial filings & complex tables), `pymupdf4llm` (blazing-fast digital PDF fallback) — exports Markdown, JSON, HTML, or TXT plus optional extracted figure images.\n- **Vision-Language & High-Precision OCR (`doc_ocr`)**: `qwen2.5-vl-3b`, `qwen2.5-vl-7b` (auto 4-bit on <=26 GB GPUs), `got-ocr-2.0` (`plain` or `formatted` Markdown/LaTeX), `trocr-large-printed`, `trocr-large-handwritten`, `easyocr` (80+ languages bounding boxes & confidences), `custom-vlm-ocr` — accepts images or PDFs (auto-rendered page-by-page at configurable DPI).\n- **Structured JSON Extraction (`doc_extract`)**: `qwen2.5-vl-3b`, `qwen2.5-vl-7b`, or `custom-vlm-ocr` — extract clean typed JSON from invoices, receipts, contracts, resumes, charts, or PDFs using a `schema` and/or `instruction`.\n\n### One-Time Prerequisites\n1. Install [uv](https://docs.astral.sh/uv/) (`uvx` in PATH). `google-colab-cli` is bundled automatically.\n2. Sign in to Google Colab once in a terminal: `uvx --from google-colab-cli colab --auth oauth2 sessions`.\n3. All built-in open-source document & OCR models are ungated and work without an `HF_TOKEN` (provide `hfToken` only if loading gated custom repos).",
@@ -28,7 +28,7 @@
     "args": [
       "--quiet",
       "--from",
-      "git+https://github.com/juliusyolo/colab-doc-ocr-studio-mcp@v1.0.1",
+      "git+https://github.com/juliusyolo/colab-doc-ocr-studio-mcp@v1.0.2",
       "colab-doc-ocr-studio-mcp"
     ],
     "env": {
